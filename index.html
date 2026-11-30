@@ -108,6 +108,14 @@ function personalOverrides() {
 }
 if (visitorName) $("status").textContent = `Hi ${visitorName}, ready when you are`;
 let partialEl = null;
+let heardUser = false;
+let silenceTimer = null;
+
+// The SDK reports errors in several shapes; show whichever readable detail it gives so a failure can be diagnosed.
+function describeError(e) {
+  const detail = e && (e.errorMsg || (e.error && (e.error.message || e.error.errorMsg)) || e.message || e.type);
+  return String(detail || "unknown error").slice(0, 160);
+}
 
 function addLine(role, text, partial) {
   const who = role === "assistant" ? "jake" : "you";
@@ -136,15 +144,27 @@ if (vapi) {
     setStatus("Live — Jake is on the line", "Speak naturally. You can interrupt him anytime.");
     $("orb").classList.add("live");
     show($("go"), false); show($("stop"), true);
+    heardUser = false;
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(() => {
+      if (!heardUser) $("hint").textContent = "I can't hear you yet. Check that your microphone isn't muted, or reopen this link directly in Safari or Chrome.";
+    }, 15000);
   });
   vapi.on("call-end", () => {
+    clearTimeout(silenceTimer);
     setStatus("Call ended", "Thanks for testing Jake. You can start another round.");
     $("orb").classList.remove("live"); $("orb").style.transform = "";
     show($("stop"), false); show($("go"), true); $("go").disabled = false; $("go").textContent = "Talk again";
   });
   vapi.on("volume-level", (v) => { $("orb").style.transform = `scale(${1 + Math.min(v, 1) * 0.25})`; });
   vapi.on("message", (m) => {
-    if (m.type === "transcript" && m.transcript) addLine(m.role, m.transcript, m.transcriptType === "partial");
+    if (m.type === "transcript" && m.transcript) {
+      if (m.role === "user") {
+        heardUser = true;
+        $("hint").textContent = "Speak naturally. You can interrupt him anytime.";
+      }
+      addLine(m.role, m.transcript, m.transcriptType === "partial");
+    }
   });
   vapi.on("error", (e) => {
     console.error(e);
@@ -152,18 +172,44 @@ if (vapi) {
       vapi.stop();
       fail("Your browser blocked audio. Tap 'Talk to Jake' to retry.");
     } else {
-      fail("Something went wrong connecting the call. Check microphone permission and try again.");
+      fail(`Couldn't connect the call (${describeError(e)}). Check your connection and microphone, then try again.`);
     }
     show($("stop"), false); show($("go"), true); $("go").disabled = false;
   });
+}
+
+// Ask for the microphone ourselves first, so a blocked or unsupported mic gives a clear message
+// instead of a call that silently connects and hears nothing.
+async function checkMicrophone() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return "This browser can't use the microphone. Open the link directly in Safari or Chrome, not inside WhatsApp or another app.";
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+    return null;
+  } catch (e) {
+    if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
+      return "Microphone access is blocked. Allow it for this site in your browser settings, then reload the page.";
+    }
+    if (e && e.name === "NotFoundError") return "No microphone found. Plug in a headset or check your device.";
+    return "Couldn't access the microphone. Try Safari or Chrome directly, then reload the page.";
+  }
 }
 
 $("go").addEventListener("click", async () => {
   show($("err"), false);
   $("go").disabled = true;
   setStatus("Connecting…", "Allow microphone access if your browser asks.");
+  const micProblem = await checkMicrophone();
+  if (micProblem) {
+    fail(micProblem);
+    $("go").disabled = false;
+    setStatus("Ready when you are");
+    return;
+  }
   try { await vapi.start(cfg.assistantId, personalOverrides()); }
-  catch (e) { console.error(e); fail("Couldn't start the call. Allow microphone access and try again."); $("go").disabled = false; setStatus("Ready when you are"); }
+  catch (e) { console.error(e); fail("Couldn't start the call. Check your connection and try again."); $("go").disabled = false; setStatus("Ready when you are"); }
 });
 $("stop").addEventListener("click", () => vapi.stop());
 </script>
