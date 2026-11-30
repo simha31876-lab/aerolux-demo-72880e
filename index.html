@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk to Jake</title>
+<meta name="description" content="Live AI voice sales agent demo">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f6f5f2; --surface:#ffffff; --fg:#17171a; --muted:#6c6c75; --line:#e6e4df;
+  --accent:#c8743a; --accent-fg:#ffffff; --you:#eef1f7; --jake:#f8efe7; --danger:#c43d3d;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f0f11; --surface:#18181c; --fg:#ededf0; --muted:#9a9aa4; --line:#2a2a30;
+    --accent:#e08a4c; --accent-fg:#141414; --you:#1d2230; --jake:#2a2019; --danger:#e06060;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f0f11; --surface:#18181c; --fg:#ededf0; --muted:#9a9aa4; --line:#2a2a30;
+  --accent:#e08a4c; --accent-fg:#141414; --you:#1d2230; --jake:#2a2019; --danger:#e06060;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 Inter,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:40px 16px 56px}
+.eyebrow{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.15;margin:8px 0 12px}
+.lead{color:var(--muted);margin:0 0 28px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:24px}
+.stage{display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px}
+.orb{width:120px;height:120px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f3b27f,var(--accent) 60%,#8c4a1f);
+  box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 40%,transparent);transition:transform .08s linear,box-shadow .2s}
+.orb.live{box-shadow:0 0 0 14px color-mix(in srgb,var(--accent) 18%,transparent)}
+.status{font-weight:600}
+.hint{font-size:14px;color:var(--muted);margin:0}
+button{font:inherit;font-weight:600;border:0;border-radius:999px;padding:14px 28px;cursor:pointer}
+.go{background:var(--accent);color:var(--accent-fg);font-size:17px}
+.stop{background:transparent;color:var(--danger);border:1.5px solid var(--danger)}
+button:disabled{opacity:.5;cursor:default}
+.brief{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:20px 0}
+.brief div{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:14px}
+.brief b{display:block;margin-bottom:2px}
+.log{margin-top:20px;display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto}
+.msg{border-radius:14px;padding:10px 14px;max-width:85%}
+.msg small{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.msg.jake{background:var(--jake);align-self:flex-start}
+.msg.you{background:var(--you);align-self:flex-end}
+.msg.partial{opacity:.6}
+.err{color:var(--danger);font-size:14px;margin:0}
+footer{margin-top:28px;font-size:13px;color:var(--muted);text-align:center}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="eyebrow">Live AI voice agent demo</div>
+  <h1>Try not to buy a hair dryer.</h1>
+  <p class="lead">Jake is an AI sales agent. Play the toughest prospect you can: bald, zero need, sure it's a scam. Talk to him out loud, interrupt him, try to trip him up.</p>
+
+  <section class="brief" aria-label="Ideas">
+    <div><b>Be bald</b>"Look at me. Why would I need this?"</div>
+    <div><b>Call it a scam</b>"Never heard of you. This is a scam."</div>
+    <div><b>Test him</b>"Am I talking to a robot?"</div>
+  </section>
+
+  <section class="card stage">
+    <div class="orb" id="orb" aria-hidden="true"></div>
+    <div class="status" id="status">Ready when you are</div>
+    <p class="hint" id="hint">Uses your microphone. Best with headphones, in English.</p>
+    <button class="go" id="go">Talk to Jake</button>
+    <button class="stop" id="stop" hidden>End call</button>
+    <p class="err" id="err" hidden></p>
+  </section>
+
+  <section class="log" id="log" aria-live="polite"></section>
+
+  <footer>AeroLux is a fictional brand created for this demo. No payment is ever taken.</footer>
+</main>
+
+<script src="config.js"></script>
+<script type="module">
+import VapiModule from "https://cdn.jsdelivr.net/npm/@vapi-ai/web@3.1.0/+esm";
+// The SDK ships as CommonJS; jsDelivr's ESM wrapper nests the class under .default.
+const Vapi = VapiModule.default || VapiModule;
+
+const $ = (id) => document.getElementById(id);
+const cfg = window.VAPI_CONFIG;
+const show = (el, on) => { el.hidden = !on; };
+const setStatus = (text, hint) => { $("status").textContent = text; if (hint !== undefined) $("hint").textContent = hint; };
+const fail = (text) => { $("err").textContent = text; show($("err"), true); };
+
+if (!cfg || !cfg.publicKey || !cfg.assistantId) {
+  $("go").disabled = true;
+  fail("Demo not configured yet (missing config.js).");
+}
+
+const vapi = cfg ? new Vapi(cfg.publicKey) : null;
+
+// A personal link (?name=David) makes Jake greet the visitor by name instead of asking for it.
+const visitorName = (new URLSearchParams(location.search).get("name") || "").trim().slice(0, 40);
+function personalOverrides() {
+  if (!visitorName) return undefined;
+  return {
+    variableValues: { name: visitorName },
+    firstMessage: `Hey ${visitorName}, this is Jake from Air-oh-lux, thanks for jumping on, got a minute?`,
+  };
+}
+if (visitorName) $("status").textContent = `Hi ${visitorName}, ready when you are`;
+let partialEl = null;
+
+function addLine(role, text, partial) {
+  const who = role === "assistant" ? "jake" : "you";
+  if (partial) {
+    if (!partialEl || partialEl.dataset.role !== who) {
+      partialEl = document.createElement("div");
+      partialEl.dataset.role = who;
+      partialEl.className = `msg ${who} partial`;
+      partialEl.innerHTML = `<small>${who === "jake" ? "Jake (AI)" : "You"}</small><span></span>`;
+      $("log").appendChild(partialEl);
+    }
+    partialEl.querySelector("span").textContent = text;
+  } else {
+    const el = partialEl && partialEl.dataset.role === who ? partialEl : document.createElement("div");
+    el.className = `msg ${who}`;
+    el.innerHTML = `<small>${who === "jake" ? "Jake (AI)" : "You"}</small><span></span>`;
+    el.querySelector("span").textContent = text;
+    if (!el.isConnected) $("log").appendChild(el);
+    partialEl = null;
+  }
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+if (vapi) {
+  vapi.on("call-start", () => {
+    setStatus("Live — Jake is on the line", "Speak naturally. You can interrupt him anytime.");
+    $("orb").classList.add("live");
+    show($("go"), false); show($("stop"), true);
+  });
+  vapi.on("call-end", () => {
+    setStatus("Call ended", "Thanks for testing Jake. You can start another round.");
+    $("orb").classList.remove("live"); $("orb").style.transform = "";
+    show($("stop"), false); show($("go"), true); $("go").disabled = false; $("go").textContent = "Talk again";
+  });
+  vapi.on("volume-level", (v) => { $("orb").style.transform = `scale(${1 + Math.min(v, 1) * 0.25})`; });
+  vapi.on("message", (m) => {
+    if (m.type === "transcript" && m.transcript) addLine(m.role, m.transcript, m.transcriptType === "partial");
+  });
+  vapi.on("error", (e) => {
+    console.error(e);
+    if (e && e.type === "audio-start-failed") {
+      vapi.stop();
+      fail("Your browser blocked audio. Tap 'Talk to Jake' to retry.");
+    } else {
+      fail("Something went wrong connecting the call. Check microphone permission and try again.");
+    }
+    show($("stop"), false); show($("go"), true); $("go").disabled = false;
+  });
+}
+
+$("go").addEventListener("click", async () => {
+  show($("err"), false);
+  $("go").disabled = true;
+  setStatus("Connecting…", "Allow microphone access if your browser asks.");
+  try { await vapi.start(cfg.assistantId, personalOverrides()); }
+  catch (e) { console.error(e); fail("Couldn't start the call. Allow microphone access and try again."); $("go").disabled = false; setStatus("Ready when you are"); }
+});
+$("stop").addEventListener("click", () => vapi.stop());
+</script>
+</body>
+</html>
