@@ -1,1 +1,1 @@
-window.VAPI_CONFIG = {"publicKey": "a0d2a264-80ac-4f0b-bdb7-3efde39e1752", "assistantId": "9f1d4743-ede3-4555-a1af-9c847dc6c5a0"};
+window.VAPI_CONFIG = {"publicKey": "e4039789-2a7e-422e-b0ac-1ab6de4f9221", "assistantId": "3e69336b-0846-40ca-bf56-b8cb9acb9489"};
