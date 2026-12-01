@@ -75,7 +75,7 @@ footer{margin-top:28px;font-size:13px;color:var(--muted);text-align:center}
 
   <section class="log" id="log" aria-live="polite"></section>
 
-  <footer>AeroLux is a fictional brand created for this demo. No payment is ever taken.</footer>
+  <footer>AeroLux is a fictional brand created for this demo. No payment is ever taken. The call is recorded, and basic technical information (device, approximate location) is logged.</footer>
 </main>
 
 <script src="config.js"></script>
@@ -106,8 +106,46 @@ function personalOverrides() {
     firstMessage: `Hey ${visitorName}, this is Jake from Air-oh-lux, thanks for jumping on, I'll keep this to thirty seconds.`,
   };
 }
+
+// ---- Visit log: one row per event in a private Google Sheet (set TRACK_URL to the Apps Script web app URL).
+const TRACK_URL = "https://script.google.com/macros/s/AKfycbyb1B-IpxVX2huHpY6a2n7JG6OWR10trMuzJK8jMWBakx_BiTZzYrBB-01WvjFKd3bl/exec";
+const session = Math.random().toString(36).slice(2, 10);
+let geo = {};
+const geoReady = (async () => {
+  const tryFetch = async (url) => {
+    const c = new AbortController(); setTimeout(() => c.abort(), 3000);
+    return (await fetch(url, { signal: c.signal })).json();
+  };
+  try {
+    const j = await tryFetch("https://ipwho.is/");
+    if (j.success) { geo = { ip: j.ip, city: j.city, region: j.region, country: j.country, isp: j.connection && j.connection.isp }; return; }
+  } catch (e) {}
+  try {
+    const j = await tryFetch("https://ipapi.co/json/");
+    if (j.ip) geo = { ip: j.ip, city: j.city, region: j.region, country: j.country_name, isp: j.org };
+  } catch (e) {}
+})();
+function deviceInfo() {
+  const ua = navigator.userAgent;
+  const device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : "Other";
+  const browser = /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox/.test(ua) ? "Firefox" : /Safari/.test(ua) ? "Safari" : "Other";
+  return { device, browser, ua };
+}
+async function track(event, detail, callId) {
+  if (!TRACK_URL) return;
+  try {
+    await geoReady;
+    const body = JSON.stringify({ session, event, name: visitorName, detail: detail || "", callId: callId || "",
+      ...geo, ...deviceInfo(),
+      screen: `${screen.width}x${screen.height}`, lang: navigator.language,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, referrer: document.referrer });
+    fetch(TRACK_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain" }, body, keepalive: true });
+  } catch (e) {}
+}
+track("visit");
 if (visitorName) $("status").textContent = `Hi ${visitorName}, ready when you are`;
 let partialEl = null;
+let currentCallId = "";
 let heardUser = false;
 let silenceTimer = null;
 
@@ -141,6 +179,7 @@ function addLine(role, text, partial) {
 
 if (vapi) {
   vapi.on("call-start", () => {
+    track("call_start", "", currentCallId);
     setStatus("Live — Jake is on the line", "Speak naturally. You can interrupt him anytime.");
     $("orb").classList.add("live");
     show($("go"), false); show($("stop"), true);
@@ -151,6 +190,7 @@ if (vapi) {
     }, 15000);
   });
   vapi.on("call-end", () => {
+    track("call_end", "", currentCallId);
     clearTimeout(silenceTimer);
     setStatus("Call ended", "Thanks for testing Jake. You can start another round.");
     $("orb").classList.remove("live"); $("orb").style.transform = "";
@@ -168,6 +208,7 @@ if (vapi) {
   });
   vapi.on("error", (e) => {
     console.error(e);
+    track("error", describeError(e), currentCallId);
     if (e && e.type === "audio-start-failed") {
       vapi.stop();
       fail("Your browser blocked audio. Tap 'Talk to Jake' to retry.");
@@ -199,16 +240,18 @@ async function checkMicrophone() {
 
 $("go").addEventListener("click", async () => {
   show($("err"), false);
+  track("click_talk");
   $("go").disabled = true;
   setStatus("Connecting…", "Allow microphone access if your browser asks.");
   const micProblem = await checkMicrophone();
   if (micProblem) {
+    track("mic_problem", micProblem);
     fail(micProblem);
     $("go").disabled = false;
     setStatus("Ready when you are");
     return;
   }
-  try { await vapi.start(cfg.assistantId, personalOverrides()); }
+  try { const call = await vapi.start(cfg.assistantId, personalOverrides()); currentCallId = (call && call.id) || ""; }
   catch (e) { console.error(e); fail("Couldn't start the call. Check your connection and try again."); $("go").disabled = false; setStatus("Ready when you are"); }
 });
 $("stop").addEventListener("click", () => vapi.stop());
